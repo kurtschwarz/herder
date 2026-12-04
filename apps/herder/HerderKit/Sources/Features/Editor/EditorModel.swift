@@ -183,6 +183,11 @@ public final class EditorModel {
     @ObservationIgnored
     private var recompare: Task<Void, Never>?
 
+    /// Per buffer, the wait for typing to pause before it is compared with its
+    /// baseline: see ``bufferDidChange(_:)``.
+    @ObservationIgnored
+    private var settling: [BufferHandle: Task<Void, Never>] = [:]
+
     /// Counts each fetch of the base, so one that comes back after a newer one
     /// started, or after the tab was left, is dropped.
     @ObservationIgnored
@@ -633,6 +638,7 @@ public final class EditorModel {
     private func discard(_ document: Document) {
         documents.close(document)
         buffers[document.buffer] = nil
+        settling.removeValue(forKey: document.buffer)?.cancel()
         untitledOwners[document.key] = nil
     }
 
@@ -659,7 +665,17 @@ public final class EditorModel {
               let document = documents.documents.first(where: { $0.buffer == handle })
         else { return }
 
-        document.bufferChanged(to: buffer.text)
+        // Edited is dirty, until a pause lets the text be compared with the
+        // baseline. Typing something back reads clean a moment later, not at
+        // once, which saves a copy of the whole text on every keystroke.
+        document.bufferEdited()
+        settling[handle]?.cancel()
+        settling[handle] = Task {
+            try? await Task.sleep(for: Self.changesDelay)
+            guard !Task.isCancelled else { return }
+            document.bufferChanged(to: buffer.text)
+            settling[handle] = nil
+        }
 
         // Plain text until it has a name to take a language from.
         guard !document.key.isUntitled else { return }
@@ -671,13 +687,15 @@ public final class EditorModel {
         rehighlight = Task { [highlighter] in
             if waits {
                 try? await Task.sleep(for: Self.rehighlightDelay)
-                guard !Task.isCancelled else { return }
             }
-            let text = buffer.text
-            let tokens = await highlighter.tokens(in: text, ofFileNamed: document.key.path)
+            guard !Task.isCancelled else { return }
+            // Taken here, not when the key was pressed: the next key cancels
+            // this before it gets here, and then nothing was copied.
+            let snapshot = buffer.snapshot
+            let tokens = await highlighter.tokens(in: snapshot.text, ofFileNamed: document.key.path)
             guard !Task.isCancelled else { return }
             // Dropped by the buffer if typing went on while the parser ran.
-            buffer.colour(tokens, foundIn: text)
+            buffer.colour(tokens, in: snapshot)
         }
     }
 
@@ -1023,11 +1041,11 @@ public final class EditorModel {
                 try? await Task.sleep(for: delay)
                 guard !Task.isCancelled else { return }
             }
-            let text = buffer.text
-            let changes = await Self.changes(from: buffer.baseText, to: text)
+            let snapshot = buffer.snapshot
+            let changes = await Self.changes(from: buffer.baseText, to: snapshot.text)
             guard !Task.isCancelled else { return }
             // Dropped by the buffer if typing went on while this was worked out.
-            buffer.show(changes, foundIn: text)
+            buffer.show(changes, in: snapshot)
         }
     }
 

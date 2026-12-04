@@ -79,14 +79,59 @@ final class Buffer: NSObject, NSTextViewDelegate {
     /// Made on first use: a restored window with fifteen tabs shows one.
     private(set) lazy var pane: CodePane = makePane()
 
-    var text: String { storage.string }
+    /// The text as it was at one edit. Taking one copies the whole text, so it
+    /// is taken once per edit and shared: see ``snapshot``.
+    struct Snapshot {
+        let text: String
+        let revision: Int
+    }
+
+    /// How many edits the text has had. What tokens and line changes were found
+    /// in is told by this, not by comparing the text again.
+    private(set) var revision = 0
+
+    private var cached: Snapshot?
+
+    /// The text now. One copy per edit however many read it.
+    var snapshot: Snapshot {
+        if let cached, cached.revision == revision { return cached }
+        let taken = Snapshot(text: Self.copy(of: storage), revision: revision)
+        cached = taken
+        return taken
+    }
+
+    var text: String { snapshot.text }
+
+    /// The storage's characters as a native `String`, in one copy. Bridging
+    /// `storage.string` copies the text, and the highlighter then copies the
+    /// bridged string again to read its bytes.
+    private static func copy(of storage: NSTextStorage) -> String {
+        let string = storage.mutableString
+        // Counted rather than bounded: a bound is three times the length, and
+        // the string would keep all of it. Zero for text with no UTF-8 form.
+        let capacity = string.lengthOfBytes(using: String.Encoding.utf8.rawValue)
+        guard capacity > 0 else { return storage.string }
+        var complete = false
+        let native = String(unsafeUninitializedCapacity: capacity) { bytes in
+            var used = 0
+            var remaining = NSRange()
+            complete = string.getBytes(
+                bytes.baseAddress, maxLength: capacity, usedLength: &used,
+                encoding: String.Encoding.utf8.rawValue, options: [],
+                range: NSRange(location: 0, length: string.length), remaining: &remaining
+            ) && remaining.length == 0
+            return complete ? used : 0
+        }
+        // Text that is not valid UTF-16, a lone surrogate, has no UTF-8 form.
+        return complete ? native : storage.string
+    }
 
     /// What `HEAD` has for this file, which the lines are compared with. `nil`
     /// when there is nothing to compare with. Set by whoever fetches it.
     var baseText: String?
 
     /// The lines that differ from ``baseText``, as last worked out for the text
-    /// they were found in: see ``show(_:foundIn:)``.
+    /// they were found in: see ``show(_:in:)``.
     private(set) var changes = LineChanges.none
 
     init(text: String) {
@@ -116,7 +161,6 @@ final class Buffer: NSObject, NSTextViewDelegate {
         undoManager.removeAllActions()
         selectionPrompt.textDidChange()
         textView?.setSelectedRange(NSRange(location: 0, length: 0))
-        gutter?.textDidChange(to: text)
     }
 
     // MARK: - Going to a place
@@ -166,6 +210,8 @@ final class Buffer: NSObject, NSTextViewDelegate {
     /// never an edit and never reach the undo stack.
     ///
     /// Only if the buffer still holds the `text` the tokens were found in.
+    /// Given the ``snapshot`` they were found in, that is a comparison of two
+    /// numbers.
     ///
     /// Only what differs from what is painted is touched: the tokens already
     /// on screen have followed the text through every edit, so a keystroke
@@ -173,7 +219,16 @@ final class Buffer: NSObject, NSTextViewDelegate {
     /// paint is repainted as well, because that is where TextKit's idea of
     /// the colour and ours can differ.
     func colour(_ tokens: [SyntaxToken], foundIn text: String) {
-        guard storage.string == text else { return }
+        guard self.text == text else { return }
+        apply(tokens)
+    }
+
+    func colour(_ tokens: [SyntaxToken], in snapshot: Snapshot) {
+        guard snapshot.revision == revision else { return }
+        apply(tokens)
+    }
+
+    private func apply(_ tokens: [SyntaxToken]) {
         let changed = self.tokens.changedRange(to: tokens)
         self.tokens = tokens
         let range = [changed, edited].compactMap { $0 }.reduce(nil) { (union: NSRange?, next) in
@@ -183,11 +238,11 @@ final class Buffer: NSObject, NSTextViewDelegate {
         if let range { paint(range) }
     }
 
-    /// Hands the gutter `changes`, only if the buffer still holds the `text`
-    /// they were found in: a result that outlived an edit would mark the wrong
-    /// lines.
-    func show(_ changes: LineChanges, foundIn text: String) {
-        guard storage.string == text, self.changes != changes else { return }
+    /// Hands the gutter `changes`, only if the buffer still holds the
+    /// `snapshot` they were found in: a result that outlived an edit would
+    /// mark the wrong lines.
+    func show(_ changes: LineChanges, in snapshot: Snapshot) {
+        guard snapshot.revision == revision, self.changes != changes else { return }
         self.changes = changes
         gutter?.changes = changes
     }
@@ -275,7 +330,7 @@ final class Buffer: NSObject, NSTextViewDelegate {
         scrollView.contentView.postsBoundsChangedNotifications = true
 
         let gutter = LineNumberGutter(scrollView: scrollView, textView: textView)
-        gutter.textDidChange(to: storage.string)
+        gutter.reset(to: storage.mutableString)
         gutter.changes = changes
         let highlight = CurrentLineHighlight(scrollView: scrollView, textView: textView)
         textView.onSelect = { [weak self, weak gutter, weak highlight] in
@@ -400,7 +455,6 @@ final class Buffer: NSObject, NSTextViewDelegate {
     // MARK: - NSTextViewDelegate
 
     func textDidChange(_ notification: Notification) {
-        gutter?.textDidChange(to: storage.string)
         selectionPrompt.textDidChange()
         onEdit()
     }
@@ -418,12 +472,15 @@ final class Buffer: NSObject, NSTextViewDelegate {
     /// A notification rather than the storage's delegate: the content manager
     /// takes that over when the storage is attached to it.
     @objc private func storageDidProcessEditing(_ note: Notification) {
-        guard storage.editedMask.contains(.editedCharacters), !tokens.isEmpty else { return }
+        guard storage.editedMask.contains(.editedCharacters) else { return }
+        revision += 1
         let range = storage.editedRange
         let edit = TextEdit(
             replaced: NSRange(location: range.location, length: range.length - storage.changeInLength),
             length: range.length
         )
+        gutter?.apply(edit, to: storage.mutableString)
+        guard !tokens.isEmpty else { return }
         tokens = tokens.applying(edit)
         edited = edited.map { NSUnionRange(edit.carrying($0), range) } ?? range
     }
