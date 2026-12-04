@@ -277,6 +277,56 @@ import Testing
         #expect(textView.needsDisplay == false)
     }
 
+    // MARK: - Snapshots
+
+    /// Reading the text twice between edits copies it once.
+    @Test func theSnapshotIsTakenOncePerEdit() {
+        let buffer = Buffer(text: "one\ntwo\n")
+        let first = buffer.snapshot
+        #expect(buffer.snapshot.revision == first.revision)
+        #expect(buffer.text == "one\ntwo\n")
+
+        buffer.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
+
+        #expect(buffer.snapshot.revision == first.revision + 1)
+        #expect(buffer.snapshot.text == "xone\ntwo\n")
+    }
+
+    @Test func colouringIsNoEdit() {
+        let (buffer, _) = drawn("let name = \"Herder\"\n")
+        let before = buffer.snapshot
+        buffer.colour([SyntaxToken(range: NSRange(location: 0, length: 3), kind: .keyword)], in: before)
+        #expect(buffer.snapshot.revision == before.revision)
+    }
+
+    @Test func nonASCIITextSurvivesTheCopy() {
+        let text = "héllo 🙂\n日本語\n"
+        let buffer = Buffer(text: text)
+        #expect(buffer.text == text)
+        buffer.replace(with: "ü")
+        #expect(buffer.text == "ü")
+    }
+
+    @Test func tokensFoundBeforeAnEditDoNotTouchTheView() {
+        let (buffer, _) = drawn("let name = \"Herder\"\n")
+        let stale = buffer.snapshot
+        buffer.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
+
+        buffer.colour([SyntaxToken(range: NSRange(location: 1, length: 3), kind: .keyword)], in: stale)
+
+        #expect(colour(in: buffer, at: 1) != SyntaxAttributes.colour(for: .keyword))
+    }
+
+    @Test func lineChangesFoundBeforeAnEditAreNotShown() {
+        let buffer = Buffer(text: "one\n")
+        let stale = buffer.snapshot
+        buffer.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
+
+        buffer.show(LineChanges(base: "", current: "one\n"), in: stale)
+
+        #expect(buffer.changes == .none)
+    }
+
     // MARK: - Wrapping
 
     /// The visual lines of every paragraph laid out, as the text each holds.

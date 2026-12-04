@@ -77,6 +77,9 @@ import Testing
         let buffer = try #require(model.activeBuffer)
         buffer.storage.deleteCharacters(in: NSRange(location: 3, length: 1))
         model.bufferDidChange(buffer)
+        // Compared once typing pauses, so dirty until then.
+        #expect(model.isDirty(PathKey(canonical: path("a.txt"))))
+        try? await Task.sleep(for: EditorModel.changesDelay * 2)
         #expect(model.isDirty(PathKey(canonical: path("a.txt"))) == false)
     }
 

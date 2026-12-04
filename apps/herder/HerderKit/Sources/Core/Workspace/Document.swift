@@ -47,6 +47,13 @@ public final class Document {
         self.baseline = baseline
     }
 
+    /// The buffer was edited. Dirty until ``bufferChanged(to:)`` has compared
+    /// it, which is left for when typing pauses: comparing needs the whole
+    /// text, and an edit usually does make it differ.
+    public func bufferEdited() {
+        isDirty = true
+    }
+
     /// The buffer's text is now `text`. Compared and not kept.
     public func bufferChanged(to text: String) {
         isDirty = text != baseline

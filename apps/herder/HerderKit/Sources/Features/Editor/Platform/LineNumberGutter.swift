@@ -16,7 +16,7 @@ final class LineNumberGutter: NSView {
 
     /// UTF-16 offset of the start of each line, the unit `NSTextContentManager`
     /// measures in.
-    private var lineStarts = [0]
+    private(set) var lineStarts = [0]
 
     /// Whether the text ends after a newline, or is empty, so the last line has
     /// nothing in it. TextKit makes no layout fragment for that line, though
@@ -89,13 +89,60 @@ final class LineNumberGutter: NSView {
         needsDisplay = true
     }
 
-    func textDidChange(to text: String) {
-        var starts = [0]
-        for (offset, unit) in text.utf16.enumerated() where unit == 0x0A {
-            starts.append(offset + 1)
+    /// Finds every line from scratch.
+    func reset(to text: NSString) {
+        lineStarts = [0] + Self.starts(in: text, over: NSRange(location: 0, length: text.length))
+        endsInEmptyLine = lineStarts.last == text.length
+        redraw()
+    }
+
+    /// Follows `edit`, which `text` has already had: only the lines it touched
+    /// are looked at, and the ones after it move.
+    func apply(_ edit: TextEdit, to text: NSString) {
+        let replaced = edit.replaced
+        // A line starts after a newline, so the ones to go are those after a
+        // newline that was in the replaced range.
+        let first = firstIndex(after: replaced.location)
+        let last = firstIndex(after: NSMaxRange(replaced))
+        let delta = edit.change
+        let inserted = Self.starts(
+            in: text,
+            over: NSRange(location: replaced.location, length: edit.length)
+        )
+        let moved = lineStarts[last...].map { $0 + delta }
+        lineStarts.removeSubrange(first...)
+        lineStarts.append(contentsOf: inserted)
+        lineStarts.append(contentsOf: moved)
+        endsInEmptyLine = lineStarts.last == text.length
+        redraw()
+    }
+
+    /// The index of the first line start past `offset`.
+    private func firstIndex(after offset: Int) -> Int {
+        var low = 0
+        var high = lineStarts.count
+        while low < high {
+            let mid = (low + high) / 2
+            if lineStarts[mid] <= offset { low = mid + 1 } else { high = mid }
         }
-        lineStarts = starts
-        endsInEmptyLine = starts.last == text.utf16.count
+        return low
+    }
+
+    /// Where the lines that start inside `range` start.
+    private static func starts(in text: NSString, over range: NSRange) -> [Int] {
+        var starts: [Int] = []
+        var location = range.location
+        let end = NSMaxRange(range)
+        while location < end {
+            let found = text.range(of: "\n", range: NSRange(location: location, length: end - location))
+            if found.location == NSNotFound { break }
+            starts.append(NSMaxRange(found))
+            location = NSMaxRange(found)
+        }
+        return starts
+    }
+
+    private func redraw() {
         needsDisplay = true
         // Layout is lazy and has not happened yet, so what is in view is not
         // known until after this pass.
