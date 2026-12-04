@@ -107,7 +107,10 @@ final class Buffer: NSObject, NSTextViewDelegate {
     /// bridged string again to read its bytes.
     private static func copy(of storage: NSTextStorage) -> String {
         let string = storage.mutableString
-        let capacity = string.maximumLengthOfBytes(using: String.Encoding.utf8.rawValue)
+        // Counted rather than bounded: a bound is three times the length, and
+        // the string would keep all of it. Zero for text with no UTF-8 form.
+        let capacity = string.lengthOfBytes(using: String.Encoding.utf8.rawValue)
+        guard capacity > 0 else { return storage.string }
         var complete = false
         let native = String(unsafeUninitializedCapacity: capacity) { bytes in
             var used = 0
@@ -128,7 +131,7 @@ final class Buffer: NSObject, NSTextViewDelegate {
     var baseText: String?
 
     /// The lines that differ from ``baseText``, as last worked out for the text
-    /// they were found in: see ``show(_:foundIn:)``.
+    /// they were found in: see ``show(_:in:)``.
     private(set) var changes = LineChanges.none
 
     init(text: String) {
@@ -236,8 +239,8 @@ final class Buffer: NSObject, NSTextViewDelegate {
     }
 
     /// Hands the gutter `changes`, only if the buffer still holds the
-    /// `snapshot` they were found in: a result that outlived an edit would mark the wrong
-    /// lines.
+    /// `snapshot` they were found in: a result that outlived an edit would
+    /// mark the wrong lines.
     func show(_ changes: LineChanges, in snapshot: Snapshot) {
         guard snapshot.revision == revision, self.changes != changes else { return }
         self.changes = changes
