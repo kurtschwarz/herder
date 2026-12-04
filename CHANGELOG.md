@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0](https://github.com/kurtschwarz/herder/compare/herder-v0.7.1...herder-v0.8.0) (2026-12-04)
+
+
+### Features
+
+* **terminal:** keep all scrollback when the limit is 0, compress it while idle ([#162](https://github.com/kurtschwarz/herder/issues/162)) ([58e6f38](https://github.com/kurtschwarz/herder/commit/58e6f38835820c8de33ce419498eff89c1ce9570))
+* **terminal:** make scrollback a setting, smaller for agent tabs ([#160](https://github.com/kurtschwarz/herder/issues/160)) ([58eff9b](https://github.com/kurtschwarz/herder/commit/58eff9b8a42c0e2c61c1681a92ac2ac5d4c65419))
+
+
+### Bug Fixes
+
+* **deps:** update rust to v1.100.1 ([#164](https://github.com/kurtschwarz/herder/issues/164)) ([cb874d3](https://github.com/kurtschwarz/herder/commit/cb874d3a10189a47e9e7f9cdcffa5f591c5392a1))
+
+
+### Performance Improvements
+
+* **editor:** copy the text once per keystroke ([#165](https://github.com/kurtschwarz/herder/issues/165)) ([845ae70](https://github.com/kurtschwarz/herder/commit/845ae702daeddce3e7211a5d6b6d459740de4cd7)), closes [#159](https://github.com/kurtschwarz/herder/issues/159)
+
 ## [0.7.1](https://github.com/kurtschwarz/herder/compare/herder-v0.7.0...herder-v0.7.1) (2026-11-27)
 
 
